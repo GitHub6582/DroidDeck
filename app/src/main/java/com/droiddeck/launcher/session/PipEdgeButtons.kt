@@ -24,8 +24,8 @@ class PipEdgeButtons(
     private val prefs = context.getSharedPreferences("pip_edge_buttons", Context.MODE_PRIVATE)
     private var view: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
-    private var edge = prefs.getInt(KEY_EDGE, EDGE_RIGHT)
-    private var ratio = prefs.getFloat(KEY_RATIO, 0.5f)
+    private var edge = prefs.getInt(KEY_EDGE, EDGE_BOTTOM)
+    private var ratio = prefs.getFloat(KEY_RATIO, 0.34f)
     private var scale = prefs.getFloat(KEY_SCALE, 1f).coerceIn(MIN_SCALE, MAX_SCALE)
 
     val allowed get() = Settings.canDrawOverlays(context)
@@ -34,7 +34,8 @@ class PipEdgeButtons(
 
     private fun screenSize(): Pair<Int, Int> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = windowManager.currentWindowMetrics.bounds
+            // In PiP, currentWindowMetrics is the PiP window, not the display.
+            val bounds = windowManager.maximumWindowMetrics.bounds
             return bounds.width() to bounds.height()
         }
         val metrics = context.resources.displayMetrics
@@ -180,15 +181,15 @@ class PipEdgeButtons(
         val height = if (current.height > 0) current.height else dp(42)
         when (edge) {
             EDGE_LEFT -> {
-                layout.x = dp(2)
+                layout.x = dp(EDGE_MARGIN_DP)
                 layout.y = (ratio * screenH - height / 2).toInt()
             }
             EDGE_BOTTOM -> {
                 layout.x = (ratio * screenW - width / 2).toInt()
-                layout.y = screenH - height - dp(2)
+                layout.y = screenH - height - dp(EDGE_MARGIN_DP)
             }
             else -> {
-                layout.x = screenW - width - dp(2)
+                layout.x = screenW - width - dp(EDGE_MARGIN_DP)
                 layout.y = (ratio * screenH - height / 2).toInt()
             }
         }
@@ -246,9 +247,11 @@ class PipEdgeButtons(
         const val EDGE_RIGHT = 0
         const val EDGE_LEFT = 1
         const val EDGE_BOTTOM = 2
-        const val KEY_EDGE = "edge"
-        const val KEY_RATIO = "ratio"
+        // v2: ignore positions saved before the bottom-edge default took effect.
+        const val KEY_EDGE = "edge_v2"
+        const val KEY_RATIO = "ratio_v2"
         const val KEY_SCALE = "scale"
+        const val EDGE_MARGIN_DP = 2
         const val MIN_SCALE = 0.6f
         const val MAX_SCALE = 2f
     }
