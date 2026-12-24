@@ -1634,6 +1634,7 @@
     <string name="pip_suspended">一時停止中</string>
     <string name="pip_not_ready">セッションの準備ができたらピクチャーインピクチャーを使用できます。</string>
     <string name="pip_permission">Android設定でDroidDeckのピクチャーインピクチャーを許可してください。</string>
+    <string name="pip_edge_permission">PiPの端ボタンを使うには、Android設定でDroidDeckの「他のアプリの上に表示」を許可してください。</string>
     <string name="pip_unavailable">Androidがピクチャーインピクチャーを開けませんでした。</string>
     <string name="game_more">その他</string>
     <string name="game_edit_art">アートを編集</string>

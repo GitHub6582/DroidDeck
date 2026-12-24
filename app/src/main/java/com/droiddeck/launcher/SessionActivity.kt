@@ -188,6 +188,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private lateinit var pip: com.droiddeck.launcher.session.SessionPipController
+    private val pipEdgeButtons by lazy {
+        com.droiddeck.launcher.session.PipEdgeButtons(this) { keyCode -> sendPipEdgeKey(keyCode) }
+    }
     private var pipUi by mutableStateOf(false)
 
     override val petBlocked: Boolean get() = drawerOpenState || pipUi || pcKeyboardOpen
@@ -4640,6 +4643,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     internal fun dispatchImeKeyEvent(event: KeyEvent): Boolean = dispatchKeyEvent(event, orderedImeKey = true)
 
+    private fun sendPipEdgeKey(keyCode: Int) {
+        if (!CompositorHost.isStarted) return
+        val code = com.droiddeck.launcher.input.EvdevKeys.fromKeyCode(keyCode)
+        if (code <= 0) return
+        heldKeys.set(16, code, true)
+        uiHandler.postDelayed({ heldKeys.set(16, code, false) }, 60)
+    }
+
     internal fun sendImeText(text: String) {
         val keys = if (SessionState.mode == SessionService.MODE_DESKTOP) com.droiddeck.launcher.input.GuestKeys.softControlKeys(text) else null
         if (keys == null) {
@@ -7734,6 +7745,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun showPipUi(show: Boolean) {
         pipUi = show
+        if (show) {
+            if (pipEdgeButtons.allowed) pipEdgeButtons.show()
+            else Toast.makeText(this, R.string.pip_edge_permission, Toast.LENGTH_LONG).show()
+        } else pipEdgeButtons.hide()
         updateKeyboardRoute()
         if (!show) retryFieldKeyboard(hasWindowFocus())
         if (show) {
@@ -8846,6 +8861,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         watching = false
         releaseDrawerDirection()
         backTaps.cancel()
+        pipEdgeButtons.hide()
         if (::pip.isInitialized) pip.destroyed()
         closeSecondScreen(reset = false)
         glassesScope.cancel()
