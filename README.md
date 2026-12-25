@@ -34,6 +34,30 @@ DroidDeck brings the SteamOS experience to Android: Steam Gaming Mode, full Linu
   <img src="docs/releases/media/0.6.7/ubuntu-desktop-discover.jpg" width="49%" alt="The Kubuntu desktop with Discover open">
 </p>
 
+## このフォークの追加機能
+
+このフォークでは、公式版に次の機能を追加しています。
+
+### PiP小窓用のボタン列
+
+ゲームをピクチャー・イン・ピクチャー（PiP）の小窓で表示している間、画面上に半透明のボタン列（↑ ↓ ✓ ▶ × ⚙）が浮かびます。ビジュアルノベルなどを小窓のまま読むためのもので、小窓をタップして全画面に戻さなくても操作できます。
+
+- **↑ / ↓**: 選択肢の移動（上下キー送信）
+- **✓**: 決定（Enter送信）
+- **▶**: 本文送り（Enter送信）
+- **×**: ボタン列を非表示にします。そのセッション中は再表示されず、次にPiPへ入ると再び出ます
+- **⚙**: 設定パネルを開きます
+
+ボタン列はドラッグで自由に配置できます。小窓の左・右・下の外枠近くで離すと枠に吸着し、小窓を移動・拡大縮小すると追従します。画面の辺近くで離すと画面の辺へ吸着します。それ以外の場所では、離した位置にそのまま留まります。
+
+⚙の設定パネルでは、ボタン列の大きさ、背景の透明度、向き（横並び／縦並び）を変更できます。位置・大きさ・透明度・向きは保存され、次回表示時も引き継がれます。ボタン列はPiP終了・セッション終了で消えます。
+
+利用には、Android設定でDroidDeckの「他のアプリの上に表示」の許可が必要です。未許可の場合は、PiP開始時に許可を促す案内が表示されます。
+
+### フォークでのAPKビルド
+
+GitHub Actionsのワークフローは、フォークでもAPKをビルドできるよう調整しています。公式署名やパック公開などのジョブは公式リポジトリでのみ実行され、フォークでは省略されます。ビルド成果物（`droiddeck-apk`）はActionsのArtifactsからダウンロードできます。なお、フォークのビルドはテストキー署名のため、公式版の上に上書きインストールはできません。
+
 ## Install
 
 1. 64-bit Android 8.0 or newer on Adreno 650, 725 or newer, any 8xx, or the Retroid Pocket Duo (Adreno 722). Other Adreno 6xx and 710/720/722, Mali, Xclipse and PowerVR are experimental. No root needed.
