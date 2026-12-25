@@ -33,12 +33,16 @@ class PipEdgeButtons(
     private var panelParams: WindowManager.LayoutParams? = null
     private var panelBackground: GradientDrawable? = null
     private var panelOutsideClosedAt = 0L
+    private var handle: TextView? = null
+    private var handleParams: WindowManager.LayoutParams? = null
+    private var hiddenByUser = false
     private var edge = prefs.getInt(KEY_EDGE, EDGE_BOTTOM)
     private var ratio = prefs.getFloat(KEY_RATIO, 0.34f)
     private var freePlace = prefs.getBoolean(KEY_FREE_PLACE, false)
     private var posXRatio = prefs.getFloat(KEY_POS_X_RATIO, 0.5f).coerceIn(0f, 1f)
     private var posYRatio = prefs.getFloat(KEY_POS_Y_RATIO, 0.5f).coerceIn(0f, 1f)
     private var horizontal = prefs.getBoolean(KEY_HORIZONTAL, edge == EDGE_BOTTOM)
+    private var twoLines = prefs.getBoolean(KEY_TWO_LINES, false)
     private var frameSide = prefs.getInt(KEY_FRAME_SIDE, FRAME_NONE)
     private var frameOffsetRatio = prefs.getFloat(KEY_FRAME_OFFSET_RATIO, 0.5f).coerceIn(0f, 1f)
     private var lastPipRect: Rect? = null
@@ -88,8 +92,10 @@ class PipEdgeButtons(
     @SuppressLint("ClickableViewAccessibility")
     private fun buildButtons(column: LinearLayout) {
         column.removeAllViews()
+        // The outer layout stacks the lines: rows for a horizontal strip,
+        // columns for a vertical one. One line keeps the original shape.
         column.orientation =
-            if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            if (horizontal) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         fun button(label: String, action: () -> Unit) = TextView(context).apply {
             text = label
             textSize = 13f * scale
@@ -106,12 +112,25 @@ class PipEdgeButtons(
             setOnClickListener { action() }
             setOnTouchListener { _, event -> onDrag(event) }
         }
-        column.addView(button("↑") { onKey(KeyEvent.KEYCODE_DPAD_UP) })
-        column.addView(button("↓") { onKey(KeyEvent.KEYCODE_DPAD_DOWN) })
-        column.addView(button("✓") { onKey(KeyEvent.KEYCODE_ENTER) })
-        column.addView(button("▶") { onKey(KeyEvent.KEYCODE_ENTER) })
-        column.addView(button("×") { hide() })
-        column.addView(button("⚙") { togglePanel() })
+        val buttons = listOf(
+            button("←") { onKey(KeyEvent.KEYCODE_DPAD_LEFT) },
+            button("↑") { onKey(KeyEvent.KEYCODE_DPAD_UP) },
+            button("↓") { onKey(KeyEvent.KEYCODE_DPAD_DOWN) },
+            button("→") { onKey(KeyEvent.KEYCODE_DPAD_RIGHT) },
+            button("✓") { onKey(KeyEvent.KEYCODE_ENTER) },
+            button("▶") { onKey(KeyEvent.KEYCODE_ENTER) },
+            button("×") { hideByUser() },
+            button("⚙") { togglePanel() },
+        )
+        val perLine = if (twoLines) (buttons.size + 1) / 2 else buttons.size
+        for (chunk in buttons.chunked(perLine)) {
+            val line = LinearLayout(context).apply {
+                orientation =
+                    if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            }
+            chunk.forEach { line.addView(it) }
+            column.addView(line)
+        }
     }
 
     private fun togglePanel() {
@@ -222,6 +241,25 @@ class PipEdgeButtons(
                     horizontal = !horizontal
                     text = if (horizontal) "向き: 横並び" else "向き: 縦並び"
                     savePosition()
+                    buildButtons(strip)
+                    strip.post {
+                        place()
+                        placePanel()
+                    }
+                }
+            },
+        )
+        container.addView(
+            TextView(context).apply {
+                text = if (twoLines) "配置: 2段" else "配置: 1段"
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(6), 0, dp(2))
+                setOnClickListener {
+                    val strip = view ?: return@setOnClickListener
+                    twoLines = !twoLines
+                    text = if (twoLines) "配置: 2段" else "配置: 1段"
+                    prefs.edit().putBoolean(KEY_TWO_LINES, twoLines).apply()
                     buildButtons(strip)
                     strip.post {
                         place()
@@ -522,7 +560,8 @@ class PipEdgeButtons(
     }
 
     fun show() {
-        if (view != null || !allowed) return
+        if (view != null || !allowed || hiddenByUser) return
+        removeHandle()
         val column = object : LinearLayout(context) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (event.pointerCount >= 2 || pinching) {
@@ -583,12 +622,76 @@ class PipEdgeButtons(
     }
 
     fun hide() {
+        hiddenByUser = false
+        removeHandle()
+        removeStrip()
+    }
+
+    private fun removeStrip() {
         followHandler.removeCallbacks(followRunnable)
         hidePanel()
         val current = view ?: return
         view = null
         params = null
         runCatching { windowManager.removeView(current) }
+    }
+
+    private fun hideByUser() {
+        val layout = params
+        val x = layout?.x ?: 0
+        val y = layout?.y ?: 0
+        hiddenByUser = true
+        removeStrip()
+        showHandle(x, y)
+    }
+
+    private fun removeHandle() {
+        val current = handle ?: return
+        handle = null
+        handleParams = null
+        runCatching { windowManager.removeView(current) }
+    }
+
+    private fun showHandle(x: Int, y: Int) {
+        if (handle != null || !allowed) return
+        val tab = TextView(context).apply {
+            text = "…"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            minWidth = dp(36)
+            minHeight = dp(20)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.argb((bgOpacity * 255).toInt(), 0, 0, 0))
+            }
+            setOnClickListener {
+                hiddenByUser = false
+                removeHandle()
+                show()
+            }
+        }
+        val (screenW, screenH) = screenSize()
+        val layout = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = x.coerceIn(0, (screenW - dp(36)).coerceAtLeast(0))
+            this.y = y.coerceIn(0, (screenH - dp(20)).coerceAtLeast(0))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        handleParams = layout
+        runCatching { windowManager.addView(tab, layout) }
+            .onSuccess { handle = tab }
+            .onFailure { handleParams = null }
     }
 
     private companion object {
@@ -602,6 +705,7 @@ class PipEdgeButtons(
         const val KEY_POS_X_RATIO = "pos_x_ratio"
         const val KEY_POS_Y_RATIO = "pos_y_ratio"
         const val KEY_HORIZONTAL = "horizontal"
+        const val KEY_TWO_LINES = "two_lines"
         const val FRAME_NONE = 0
         const val FRAME_LEFT = 1
         const val FRAME_RIGHT = 2
