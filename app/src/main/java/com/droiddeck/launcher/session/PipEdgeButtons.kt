@@ -1,11 +1,15 @@
 package com.droiddeck.launcher.session
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
@@ -35,6 +39,21 @@ class PipEdgeButtons(
     private var posXRatio = prefs.getFloat(KEY_POS_X_RATIO, 0.5f).coerceIn(0f, 1f)
     private var posYRatio = prefs.getFloat(KEY_POS_Y_RATIO, 0.5f).coerceIn(0f, 1f)
     private var horizontal = prefs.getBoolean(KEY_HORIZONTAL, edge == EDGE_BOTTOM)
+    private var frameSide = prefs.getInt(KEY_FRAME_SIDE, FRAME_NONE)
+    private var frameOffsetRatio = prefs.getFloat(KEY_FRAME_OFFSET_RATIO, 0.5f).coerceIn(0f, 1f)
+    private var lastPipRect: Rect? = null
+    private val followHandler = Handler(Looper.getMainLooper())
+    private val followRunnable = object : Runnable {
+        override fun run() {
+            if (view == null) return
+            val rect = pipRect()
+            if (frameSide != FRAME_NONE && !dragging && !pinching && rect != lastPipRect) {
+                lastPipRect = rect
+                if (rect != null) place()
+            }
+            followHandler.postDelayed(this, FOLLOW_INTERVAL_MS)
+        }
+    }
     private var scale = prefs.getFloat(KEY_SCALE, 1f).coerceIn(MIN_SCALE, MAX_SCALE)
     private var bgOpacity = prefs.getFloat(KEY_BG_OPACITY, DEFAULT_BG_OPACITY)
         .coerceIn(MIN_BG_OPACITY, MAX_BG_OPACITY)
@@ -51,6 +70,19 @@ class PipEdgeButtons(
         }
         val metrics = context.resources.displayMetrics
         return metrics.widthPixels to metrics.heightPixels
+    }
+
+    private fun pipRect(): Rect? {
+        val activity = context as? Activity ?: return null
+        if (!activity.isInPictureInPictureMode) return null
+        val decor = activity.window?.decorView ?: return null
+        if (decor.width <= 0 || decor.height <= 0) return null
+        val location = IntArray(2)
+        decor.getLocationOnScreen(location)
+        return Rect(
+            location[0], location[1],
+            location[0] + decor.width, location[1] + decor.height,
+        )
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -182,7 +214,7 @@ class PipEdgeButtons(
                     val strip = view ?: return@setOnClickListener
                     val layout = params ?: return@setOnClickListener
                     val (screenW, screenH) = screenSize()
-                    if (!freePlace) {
+                    if (!freePlace && frameSide == FRAME_NONE) {
                         freePlace = true
                         posXRatio = ratioOf(layout.x, screenW - strip.width)
                         posYRatio = ratioOf(layout.y, screenH - strip.height)
@@ -244,7 +276,7 @@ class PipEdgeButtons(
         val (screenW, screenH) = screenSize()
         val width = if (current.width > 0) current.width else dp(228)
         val height = if (current.height > 0) current.height else dp(170)
-        if (freePlace) {
+        if (freePlace || frameSide != FRAME_NONE) {
             layout.x = stripLayout.x + strip.width - width
             layout.y = if (stripLayout.y >= height + dp(6)) {
                 stripLayout.y - height - dp(6)
@@ -365,6 +397,8 @@ class PipEdgeButtons(
             .putFloat(KEY_POS_X_RATIO, posXRatio)
             .putFloat(KEY_POS_Y_RATIO, posYRatio)
             .putBoolean(KEY_HORIZONTAL, horizontal)
+            .putInt(KEY_FRAME_SIDE, frameSide)
+            .putFloat(KEY_FRAME_OFFSET_RATIO, frameOffsetRatio)
             .apply()
     }
 
@@ -384,7 +418,29 @@ class PipEdgeButtons(
             EDGE_BOTTOM to screenH - (layout.y + current.height) - dp(BOTTOM_MARGIN_DP),
         )
         val nearest = gaps.minByOrNull { it.second }!!
-        if (nearest.second <= dp(SNAP_THRESHOLD_DP)) {
+        val frame = pipRect()?.let { rect ->
+            val overlapsX = layout.x < rect.right && layout.x + current.width > rect.left
+            val overlapsY = layout.y < rect.bottom && layout.y + current.height > rect.top
+            listOfNotNull(
+                if (overlapsY) FRAME_LEFT to abs(rect.left - (layout.x + current.width)) else null,
+                if (overlapsY) FRAME_RIGHT to abs(layout.x - rect.right) else null,
+                if (overlapsX) FRAME_BOTTOM to abs(layout.y - rect.bottom) else null,
+            ).minByOrNull { it.second }?.let { it to rect }
+        }
+        if (frame != null && frame.first.second <= dp(SNAP_THRESHOLD_DP)) {
+            val rect = frame.second
+            frameSide = frame.first.first
+            freePlace = false
+            frameOffsetRatio = if (frameSide == FRAME_BOTTOM) {
+                ratioOf(centerX - rect.left, rect.width())
+            } else {
+                ratioOf(centerY - rect.top, rect.height())
+            }
+            posXRatio = ratioOf(layout.x, screenW - current.width)
+            posYRatio = ratioOf(layout.y, screenH - current.height)
+            lastPipRect = rect
+        } else if (nearest.second <= dp(SNAP_THRESHOLD_DP)) {
+            frameSide = FRAME_NONE
             edge = nearest.first
             // Orientation is the user's choice (settings panel); dragging
             // and edge snapping never flip it, so a horizontal strip stays
@@ -396,6 +452,7 @@ class PipEdgeButtons(
                 if (screenH > 0) centerY.toFloat() / screenH else 0.5f
             }.coerceIn(0f, 1f)
         } else {
+            frameSide = FRAME_NONE
             freePlace = true
             posXRatio = ratioOf(layout.x, screenW - current.width)
             posYRatio = ratioOf(layout.y, screenH - current.height)
@@ -424,7 +481,24 @@ class PipEdgeButtons(
         val (screenW, screenH) = screenSize()
         val width = if (current.width > 0) current.width else dp(42)
         val height = if (current.height > 0) current.height else dp(42)
-        if (freePlace) {
+        val rect = if (frameSide != FRAME_NONE) pipRect() else null
+        if (rect != null) {
+            lastPipRect = rect
+            when (frameSide) {
+                FRAME_LEFT -> {
+                    layout.x = rect.left - width - dp(FRAME_GAP_DP)
+                    layout.y = (rect.top + frameOffsetRatio * rect.height() - height / 2).toInt()
+                }
+                FRAME_RIGHT -> {
+                    layout.x = rect.right + dp(FRAME_GAP_DP)
+                    layout.y = (rect.top + frameOffsetRatio * rect.height() - height / 2).toInt()
+                }
+                else -> {
+                    layout.x = (rect.left + frameOffsetRatio * rect.width() - width / 2).toInt()
+                    layout.y = rect.bottom + dp(FRAME_GAP_DP)
+                }
+            }
+        } else if (freePlace || frameSide != FRAME_NONE) {
             layout.x = (posXRatio * (screenW - width).coerceAtLeast(0)).toInt()
             layout.y = (posYRatio * (screenH - height).coerceAtLeast(0)).toInt()
         } else when (edge) {
@@ -484,6 +558,9 @@ class PipEdgeButtons(
         runCatching { windowManager.addView(column, layout) }
             .onSuccess {
                 view = column
+                lastPipRect = pipRect()
+                followHandler.removeCallbacks(followRunnable)
+                followHandler.postDelayed(followRunnable, FOLLOW_INTERVAL_MS)
                 column.post { place() }
                 column.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
                     override fun onLayoutChange(
@@ -506,6 +583,7 @@ class PipEdgeButtons(
     }
 
     fun hide() {
+        followHandler.removeCallbacks(followRunnable)
         hidePanel()
         val current = view ?: return
         view = null
@@ -524,6 +602,14 @@ class PipEdgeButtons(
         const val KEY_POS_X_RATIO = "pos_x_ratio"
         const val KEY_POS_Y_RATIO = "pos_y_ratio"
         const val KEY_HORIZONTAL = "horizontal"
+        const val FRAME_NONE = 0
+        const val FRAME_LEFT = 1
+        const val FRAME_RIGHT = 2
+        const val FRAME_BOTTOM = 3
+        const val KEY_FRAME_SIDE = "frame_side"
+        const val KEY_FRAME_OFFSET_RATIO = "frame_offset_ratio"
+        const val FRAME_GAP_DP = 2
+        const val FOLLOW_INTERVAL_MS = 150L
         const val KEY_SCALE = "scale"
         const val KEY_BG_OPACITY = "bg_opacity"
         const val DEFAULT_BG_OPACITY = 0.5f
