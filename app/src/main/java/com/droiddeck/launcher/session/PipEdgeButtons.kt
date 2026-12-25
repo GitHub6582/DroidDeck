@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import kotlin.math.abs
 
@@ -24,9 +25,15 @@ class PipEdgeButtons(
     private val prefs = context.getSharedPreferences("pip_edge_buttons", Context.MODE_PRIVATE)
     private var view: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
+    private var panel: LinearLayout? = null
+    private var panelParams: WindowManager.LayoutParams? = null
+    private var panelBackground: GradientDrawable? = null
+    private var panelOutsideClosedAt = 0L
     private var edge = prefs.getInt(KEY_EDGE, EDGE_BOTTOM)
     private var ratio = prefs.getFloat(KEY_RATIO, 0.34f)
     private var scale = prefs.getFloat(KEY_SCALE, 1f).coerceIn(MIN_SCALE, MAX_SCALE)
+    private var bgOpacity = prefs.getFloat(KEY_BG_OPACITY, DEFAULT_BG_OPACITY)
+        .coerceIn(MIN_BG_OPACITY, MAX_BG_OPACITY)
 
     val allowed get() = Settings.canDrawOverlays(context)
 
@@ -54,7 +61,7 @@ class PipEdgeButtons(
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(8).toFloat()
-                setColor(Color.argb(150, 0, 0, 0))
+                setColor(Color.argb((bgOpacity * 255).toInt(), 0, 0, 0))
             }
             val size = dp((34 * scale).toInt().coerceAtLeast(20))
             layoutParams = LinearLayout.LayoutParams(size, size).apply {
@@ -68,6 +75,162 @@ class PipEdgeButtons(
         column.addView(button("✓") { onKey(KeyEvent.KEYCODE_ENTER) })
         column.addView(button("▶") { onKey(KeyEvent.KEYCODE_ENTER) })
         column.addView(button("×") { hide() })
+        column.addView(button("⚙") { togglePanel() })
+    }
+
+    private fun togglePanel() {
+        // Tapping ⚙ first reaches the panel as an outside touch and closes
+        // it; the click that follows must not reopen it.
+        if (System.currentTimeMillis() - panelOutsideClosedAt < 400) return
+        if (panel != null) hidePanel() else showPanel()
+    }
+
+    private fun hidePanel() {
+        val current = panel ?: return
+        panel = null
+        panelParams = null
+        panelBackground = null
+        runCatching { windowManager.removeView(current) }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showPanel() {
+        if (panel != null || view == null || !allowed) return
+        val background = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(
+                Color.argb(
+                    (maxOf(bgOpacity, PANEL_MIN_OPACITY) * 255).toInt(), 0, 0, 0,
+                ),
+            )
+        }
+        panelBackground = background
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            this.background = background
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                    panelOutsideClosedAt = System.currentTimeMillis()
+                    hidePanel()
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        fun label(text: String) = TextView(context).apply {
+            this.text = text
+            textSize = 13f
+            setTextColor(Color.WHITE)
+        }
+        fun slider(progress: Int, onChange: (Int) -> Unit) = SeekBar(context).apply {
+            max = 100
+            this.progress = progress
+            layoutParams = LinearLayout.LayoutParams(dp(200), dp(36))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    if (fromUser) onChange(value)
+                }
+
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+        }
+        container.addView(label("大きさ"))
+        container.addView(
+            slider(((scale - MIN_SCALE) / (MAX_SCALE - MIN_SCALE) * 100).toInt()) { value ->
+                scale = MIN_SCALE + (MAX_SCALE - MIN_SCALE) * value / 100f
+                prefs.edit().putFloat(KEY_SCALE, scale).apply()
+                view?.let { strip ->
+                    buildButtons(strip)
+                    strip.post {
+                        place()
+                        placePanel()
+                    }
+                }
+            },
+        )
+        container.addView(label("透明度"))
+        container.addView(
+            slider(
+                ((bgOpacity - MIN_BG_OPACITY) /
+                    (MAX_BG_OPACITY - MIN_BG_OPACITY) * 100).toInt(),
+            ) { value ->
+                bgOpacity = MIN_BG_OPACITY +
+                    (MAX_BG_OPACITY - MIN_BG_OPACITY) * value / 100f
+                prefs.edit().putFloat(KEY_BG_OPACITY, bgOpacity).apply()
+                view?.let { buildButtons(it) }
+                panelBackground?.setColor(
+                    Color.argb(
+                        (maxOf(bgOpacity, PANEL_MIN_OPACITY) * 255).toInt(), 0, 0, 0,
+                    ),
+                )
+            },
+        )
+        container.addView(
+            TextView(context).apply {
+                text = "閉じる"
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.END
+                setPadding(0, dp(4), 0, 0)
+                setOnClickListener { hidePanel() }
+            },
+        )
+        val layout = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        panelParams = layout
+        runCatching { windowManager.addView(container, layout) }
+            .onSuccess {
+                panel = container
+                container.post { placePanel() }
+            }
+            .onFailure {
+                panelParams = null
+                panelBackground = null
+            }
+    }
+
+    private fun placePanel() {
+        val current = panel ?: return
+        val layout = panelParams ?: return
+        val strip = view ?: return
+        val stripLayout = params ?: return
+        val (screenW, screenH) = screenSize()
+        val width = if (current.width > 0) current.width else dp(228)
+        val height = if (current.height > 0) current.height else dp(170)
+        when (edge) {
+            EDGE_LEFT -> {
+                layout.x = stripLayout.x + strip.width + dp(6)
+                layout.y = stripLayout.y + strip.height - height
+            }
+            EDGE_BOTTOM -> {
+                layout.x = stripLayout.x + strip.width - width
+                layout.y = stripLayout.y - height - dp(6)
+            }
+            else -> {
+                layout.x = stripLayout.x - width - dp(6)
+                layout.y = stripLayout.y + strip.height - height
+            }
+        }
+        layout.x = layout.x.coerceIn(0, (screenW - width).coerceAtLeast(0))
+        layout.y = layout.y.coerceIn(0, (screenH - height).coerceAtLeast(0))
+        runCatching { windowManager.updateViewLayout(current, layout) }
     }
 
     private var downRawX = 0f
@@ -215,6 +378,7 @@ class PipEdgeButtons(
         layout.x = layout.x.coerceIn(0, (screenW - width).coerceAtLeast(0))
         layout.y = layout.y.coerceIn(0, (screenH - height).coerceAtLeast(0))
         runCatching { windowManager.updateViewLayout(current, layout) }
+        placePanel()
     }
 
     fun show() {
@@ -228,7 +392,6 @@ class PipEdgeButtons(
                 return super.dispatchTouchEvent(event)
             }
         }.apply {
-            alpha = 0.75f
             setPadding(dp(2), dp(2), dp(2), dp(2))
         }
         buildButtons(column)
@@ -272,6 +435,7 @@ class PipEdgeButtons(
     }
 
     fun hide() {
+        hidePanel()
         val current = view ?: return
         view = null
         params = null
@@ -286,6 +450,11 @@ class PipEdgeButtons(
         const val KEY_EDGE = "edge_v2"
         const val KEY_RATIO = "ratio_v2"
         const val KEY_SCALE = "scale"
+        const val KEY_BG_OPACITY = "bg_opacity"
+        const val DEFAULT_BG_OPACITY = 0.5f
+        const val MIN_BG_OPACITY = 0.15f
+        const val MAX_BG_OPACITY = 1f
+        const val PANEL_MIN_OPACITY = 0.55f
         const val EDGE_MARGIN_DP = 2
         // Keep the strip clear of the gesture/navigation bar at the screen bottom.
         const val BOTTOM_MARGIN_DP = 56
