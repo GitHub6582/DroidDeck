@@ -31,6 +31,10 @@ class PipEdgeButtons(
     private var panelOutsideClosedAt = 0L
     private var edge = prefs.getInt(KEY_EDGE, EDGE_BOTTOM)
     private var ratio = prefs.getFloat(KEY_RATIO, 0.34f)
+    private var freePlace = prefs.getBoolean(KEY_FREE_PLACE, false)
+    private var posXRatio = prefs.getFloat(KEY_POS_X_RATIO, 0.5f).coerceIn(0f, 1f)
+    private var posYRatio = prefs.getFloat(KEY_POS_Y_RATIO, 0.5f).coerceIn(0f, 1f)
+    private var horizontal = prefs.getBoolean(KEY_HORIZONTAL, edge == EDGE_BOTTOM)
     private var scale = prefs.getFloat(KEY_SCALE, 1f).coerceIn(MIN_SCALE, MAX_SCALE)
     private var bgOpacity = prefs.getFloat(KEY_BG_OPACITY, DEFAULT_BG_OPACITY)
         .coerceIn(MIN_BG_OPACITY, MAX_BG_OPACITY)
@@ -53,7 +57,7 @@ class PipEdgeButtons(
     private fun buildButtons(column: LinearLayout) {
         column.removeAllViews()
         column.orientation =
-            if (edge == EDGE_BOTTOM) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         fun button(label: String, action: () -> Unit) = TextView(context).apply {
             text = label
             textSize = 13f * scale
@@ -170,6 +174,32 @@ class PipEdgeButtons(
         )
         container.addView(
             TextView(context).apply {
+                text = if (horizontal) "向き: 横並び" else "向き: 縦並び"
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(6), 0, dp(2))
+                setOnClickListener {
+                    val strip = view ?: return@setOnClickListener
+                    val layout = params ?: return@setOnClickListener
+                    val (screenW, screenH) = screenSize()
+                    if (!freePlace) {
+                        freePlace = true
+                        posXRatio = ratioOf(layout.x, screenW - strip.width)
+                        posYRatio = ratioOf(layout.y, screenH - strip.height)
+                    }
+                    horizontal = !horizontal
+                    text = if (horizontal) "向き: 横並び" else "向き: 縦並び"
+                    savePosition()
+                    buildButtons(strip)
+                    strip.post {
+                        place()
+                        placePanel()
+                    }
+                }
+            },
+        )
+        container.addView(
+            TextView(context).apply {
                 text = "閉じる"
                 textSize = 13f
                 setTextColor(Color.WHITE)
@@ -214,7 +244,14 @@ class PipEdgeButtons(
         val (screenW, screenH) = screenSize()
         val width = if (current.width > 0) current.width else dp(228)
         val height = if (current.height > 0) current.height else dp(170)
-        when (edge) {
+        if (freePlace) {
+            layout.x = stripLayout.x + strip.width - width
+            layout.y = if (stripLayout.y >= height + dp(6)) {
+                stripLayout.y - height - dp(6)
+            } else {
+                stripLayout.y + strip.height + dp(6)
+            }
+        } else when (edge) {
             EDGE_LEFT -> {
                 layout.x = stripLayout.x + strip.width + dp(6)
                 layout.y = stripLayout.y + strip.height - height
@@ -299,45 +336,71 @@ class PipEdgeButtons(
                 val dy = event.rawY - downRawY
                 if (!dragging && abs(dx) < dp(10) && abs(dy) < dp(10)) return false
                 dragging = true
-                layout.x = downX + dx.toInt()
-                layout.y = downY + dy.toInt()
+                val (screenW, screenH) = screenSize()
+                layout.x = (downX + dx.toInt())
+                    .coerceIn(0, (screenW - current.width).coerceAtLeast(0))
+                layout.y = (downY + dy.toInt())
+                    .coerceIn(0, (screenH - current.height).coerceAtLeast(0))
                 runCatching { windowManager.updateViewLayout(current, layout) }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (!dragging) return false
                 dragging = false
-                snapToEdge()
+                finishDrag()
                 return true
             }
         }
         return false
     }
 
-    private fun snapToEdge() {
+    private fun ratioOf(value: Int, range: Int): Float =
+        if (range > 0) (value.toFloat() / range).coerceIn(0f, 1f) else 0f
+
+    private fun savePosition() {
+        prefs.edit()
+            .putInt(KEY_EDGE, edge)
+            .putFloat(KEY_RATIO, ratio)
+            .putBoolean(KEY_FREE_PLACE, freePlace)
+            .putFloat(KEY_POS_X_RATIO, posXRatio)
+            .putFloat(KEY_POS_Y_RATIO, posYRatio)
+            .putBoolean(KEY_HORIZONTAL, horizontal)
+            .apply()
+    }
+
+    private fun finishDrag() {
         val current = view ?: return
         val layout = params ?: return
         val (screenW, screenH) = screenSize()
         val centerX = layout.x + current.width / 2
         val centerY = layout.y + current.height / 2
-        // Judge by the gap between the strip itself and each edge, not by
-        // its center: a vertical strip is ~190dp tall, so its center stays
-        // ~95dp from the bottom even when dragged all the way down, while
-        // the side gap can be ~2dp. Center-based judging therefore never
-        // picks the bottom when dragging down along a side. The bottom
-        // also gets a bias so dropping near the bottom counts as bottom.
-        val distances = listOf(
+        // Snap only when dropped close to an edge; elsewhere the strip
+        // stays where it was dropped, keeping its current orientation.
+        // The bottom threshold includes the gesture-bar margin, since the
+        // snapped bottom position itself sits that far from the edge.
+        val gaps = listOf(
             EDGE_LEFT to layout.x,
             EDGE_RIGHT to screenW - (layout.x + current.width),
-            EDGE_BOTTOM to screenH - (layout.y + current.height) - dp(BOTTOM_SNAP_BIAS_DP),
+            EDGE_BOTTOM to screenH - (layout.y + current.height) - dp(BOTTOM_MARGIN_DP),
         )
-        edge = distances.minByOrNull { it.second }!!.first
-        ratio = if (edge == EDGE_BOTTOM) {
-            if (screenW > 0) centerX.toFloat() / screenW else 0.5f
+        val nearest = gaps.minByOrNull { it.second }!!
+        if (nearest.second <= dp(SNAP_THRESHOLD_DP)) {
+            edge = nearest.first
+            // Orientation is the user's choice (settings panel); dragging
+            // and edge snapping never flip it, so a horizontal strip stays
+            // horizontal wherever it is dropped.
+            freePlace = false
+            ratio = if (edge == EDGE_BOTTOM) {
+                if (screenW > 0) centerX.toFloat() / screenW else 0.5f
+            } else {
+                if (screenH > 0) centerY.toFloat() / screenH else 0.5f
+            }.coerceIn(0f, 1f)
         } else {
-            if (screenH > 0) centerY.toFloat() / screenH else 0.5f
-        }.coerceIn(0f, 1f)
-        prefs.edit().putInt(KEY_EDGE, edge).putFloat(KEY_RATIO, ratio).apply()
+            freePlace = true
+            posXRatio = ratioOf(layout.x, screenW - current.width)
+            posYRatio = ratioOf(layout.y, screenH - current.height)
+        }
+        savePosition()
         buildButtons(current)
         // Orientation may have flipped, so width/height are stale until the
         // next layout pass; place again once the new size is known.
@@ -361,7 +424,10 @@ class PipEdgeButtons(
         val (screenW, screenH) = screenSize()
         val width = if (current.width > 0) current.width else dp(42)
         val height = if (current.height > 0) current.height else dp(42)
-        when (edge) {
+        if (freePlace) {
+            layout.x = (posXRatio * (screenW - width).coerceAtLeast(0)).toInt()
+            layout.y = (posYRatio * (screenH - height).coerceAtLeast(0)).toInt()
+        } else when (edge) {
             EDGE_LEFT -> {
                 layout.x = dp(EDGE_MARGIN_DP)
                 layout.y = (ratio * screenH - height / 2).toInt()
@@ -390,6 +456,11 @@ class PipEdgeButtons(
                     return true
                 }
                 return super.dispatchTouchEvent(event)
+            }
+
+            override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
+                super.onConfigurationChanged(newConfig)
+                post { place() }
             }
         }.apply {
             setPadding(dp(2), dp(2), dp(2), dp(2))
@@ -449,6 +520,10 @@ class PipEdgeButtons(
         // v2: ignore positions saved before the bottom-edge default took effect.
         const val KEY_EDGE = "edge_v2"
         const val KEY_RATIO = "ratio_v2"
+        const val KEY_FREE_PLACE = "free_place"
+        const val KEY_POS_X_RATIO = "pos_x_ratio"
+        const val KEY_POS_Y_RATIO = "pos_y_ratio"
+        const val KEY_HORIZONTAL = "horizontal"
         const val KEY_SCALE = "scale"
         const val KEY_BG_OPACITY = "bg_opacity"
         const val DEFAULT_BG_OPACITY = 0.5f
@@ -458,9 +533,9 @@ class PipEdgeButtons(
         const val EDGE_MARGIN_DP = 2
         // Keep the strip clear of the gesture/navigation bar at the screen bottom.
         const val BOTTOM_MARGIN_DP = 56
-        // How much closer to the bottom than to a side still counts as a
-        // drop on the bottom edge when a drag ends.
-        const val BOTTOM_SNAP_BIAS_DP = 64
+        // A drop within this distance of an edge snaps to that edge;
+        // farther away, the strip stays where it was dropped.
+        const val SNAP_THRESHOLD_DP = 32
         const val MIN_SCALE = 0.6f
         const val MAX_SCALE = 2f
     }
