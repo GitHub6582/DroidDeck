@@ -54,7 +54,7 @@ class PipEdgeButtons(
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(8).toFloat()
-                setColor(Color.argb(90, 0, 0, 0))
+                setColor(Color.argb(150, 0, 0, 0))
             }
             val size = dp((34 * scale).toInt().coerceAtLeast(20))
             layoutParams = LinearLayout.LayoutParams(size, size).apply {
@@ -186,7 +186,7 @@ class PipEdgeButtons(
             }
             EDGE_BOTTOM -> {
                 layout.x = (ratio * screenW - width / 2).toInt()
-                layout.y = screenH - height - dp(EDGE_MARGIN_DP)
+                layout.y = screenH - height - dp(BOTTOM_MARGIN_DP)
             }
             else -> {
                 layout.x = screenW - width - dp(EDGE_MARGIN_DP)
@@ -209,7 +209,7 @@ class PipEdgeButtons(
                 return super.dispatchTouchEvent(event)
             }
         }.apply {
-            alpha = 0.55f
+            alpha = 0.75f
             setPadding(dp(2), dp(2), dp(2), dp(2))
         }
         buildButtons(column)
@@ -232,8 +232,24 @@ class PipEdgeButtons(
             .onSuccess {
                 view = column
                 column.post { place() }
+                column.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                    override fun onLayoutChange(
+                        v: View, l: Int, t: Int, r: Int, b: Int,
+                        ol: Int, ot: Int, or: Int, ob: Int,
+                    ) {
+                        if (r - l > 0 && b - t > 0) {
+                            v.removeOnLayoutChangeListener(this)
+                            place()
+                        }
+                    }
+                })
             }
-            .onFailure { params = null }
+            .onFailure {
+                params = null
+                android.widget.Toast.makeText(
+                    context, "PiPボタン列を表示できませんでした", android.widget.Toast.LENGTH_LONG,
+                ).show()
+            }
     }
 
     fun hide() {
@@ -252,6 +268,8 @@ class PipEdgeButtons(
         const val KEY_RATIO = "ratio_v2"
         const val KEY_SCALE = "scale"
         const val EDGE_MARGIN_DP = 2
+        // Keep the strip clear of the gesture/navigation bar at the screen bottom.
+        const val BOTTOM_MARGIN_DP = 56
         const val MIN_SCALE = 0.6f
         const val MAX_SCALE = 2f
     }
