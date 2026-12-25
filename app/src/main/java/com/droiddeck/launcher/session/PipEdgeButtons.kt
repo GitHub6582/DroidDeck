@@ -157,10 +157,16 @@ class PipEdgeButtons(
         val (screenW, screenH) = screenSize()
         val centerX = layout.x + current.width / 2
         val centerY = layout.y + current.height / 2
+        // Judge by the gap between the strip itself and each edge, not by
+        // its center: a vertical strip is ~190dp tall, so its center stays
+        // ~95dp from the bottom even when dragged all the way down, while
+        // the side gap can be ~2dp. Center-based judging therefore never
+        // picks the bottom when dragging down along a side. The bottom
+        // also gets a bias so dropping near the bottom counts as bottom.
         val distances = listOf(
-            EDGE_LEFT to centerX,
-            EDGE_RIGHT to screenW - centerX,
-            EDGE_BOTTOM to screenH - centerY,
+            EDGE_LEFT to layout.x,
+            EDGE_RIGHT to screenW - (layout.x + current.width),
+            EDGE_BOTTOM to screenH - (layout.y + current.height) - dp(BOTTOM_SNAP_BIAS_DP),
         )
         edge = distances.minByOrNull { it.second }!!.first
         ratio = if (edge == EDGE_BOTTOM) {
@@ -170,6 +176,19 @@ class PipEdgeButtons(
         }.coerceIn(0f, 1f)
         prefs.edit().putInt(KEY_EDGE, edge).putFloat(KEY_RATIO, ratio).apply()
         buildButtons(current)
+        // Orientation may have flipped, so width/height are stale until the
+        // next layout pass; place again once the new size is known.
+        current.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                v: View, l: Int, t: Int, r: Int, b: Int,
+                ol: Int, ot: Int, or: Int, ob: Int,
+            ) {
+                if (r - l > 0 && b - t > 0) {
+                    v.removeOnLayoutChangeListener(this)
+                    place()
+                }
+            }
+        })
         current.post { place() }
     }
 
@@ -270,6 +289,9 @@ class PipEdgeButtons(
         const val EDGE_MARGIN_DP = 2
         // Keep the strip clear of the gesture/navigation bar at the screen bottom.
         const val BOTTOM_MARGIN_DP = 56
+        // How much closer to the bottom than to a side still counts as a
+        // drop on the bottom edge when a drag ends.
+        const val BOTTOM_SNAP_BIAS_DP = 64
         const val MIN_SCALE = 0.6f
         const val MAX_SCALE = 2f
     }
